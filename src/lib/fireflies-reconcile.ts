@@ -2,6 +2,7 @@ import "server-only";
 
 import { matchAttendee, CONFIRM_THRESHOLD } from "@/lib/attendee-match";
 import type { FirefliesTranscript } from "@/lib/fireflies";
+import { buildMeetingRecap } from "@/lib/meeting-recap";
 import { httpUrlOrNull } from "@/lib/form-fields";
 import {
   normalizeEmail,
@@ -82,7 +83,11 @@ export async function reconcileTranscripts(
     const heldAt =
       transcript.date != null ? new Date(transcript.date) : new Date();
     const title = (transcript.title ?? "").trim() || "Untitled meeting";
-    const summary = transcript.summary?.overview ?? null;
+    // A longer recap than the old overview-only: the short_summary narrative +
+    // the overview bullets, with a gist fallback (see meeting-recap.ts). A
+    // re-sync updates this, so meetings synced before Fireflies finished their
+    // summary backfill on the next run.
+    const summary = buildMeetingRecap(transcript.summary);
     // Fireflies' structured action-items text (real commitments, often with
     // owners) — stored separately from the narrative overview so extraction has
     // something to lift from. null when absent.

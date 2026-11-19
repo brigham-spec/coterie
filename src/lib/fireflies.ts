@@ -27,7 +27,11 @@ export type FirefliesTranscript = {
   date: number | null;
   transcript_url: string | null;
   summary: {
+    // We store a recap built from several of these (see meeting-recap.ts): the
+    // short_summary narrative + the overview bullets, with gist as a fallback.
     overview: string | null;
+    short_summary: string | null;
+    gist: string | null;
     action_items: string | null;
   } | null;
   meeting_attendees: FirefliesAttendee[] | null;
@@ -92,6 +96,8 @@ const TRANSCRIPTS_QUERY = `
       transcript_url
       summary {
         overview
+        short_summary
+        gist
         action_items
       }
       meeting_attendees {
@@ -126,6 +132,8 @@ const TRANSCRIPT_QUERY = `
       transcript_url
       summary {
         overview
+        short_summary
+        gist
         action_items
       }
       meeting_attendees {

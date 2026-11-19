@@ -86,7 +86,12 @@ function transcript(overrides: Partial<FirefliesTranscript>): FirefliesTranscrip
     title: "Quarterly check-in",
     date: Date.UTC(2026, 7, 1),
     transcript_url: null,
-    summary: { overview: "Good conversation.", action_items: null },
+    summary: {
+      overview: "Good conversation.",
+      short_summary: null,
+      gist: null,
+      action_items: null,
+    },
     meeting_attendees: [],
     ...overrides,
   };
