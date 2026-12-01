@@ -97,6 +97,7 @@ describe("companyCsvRow", () => {
       ownerName: "Beth",
       website: "https://acme.com",
       linkedin: null,
+      mailingAddress: "123 Main St\nKingston, NY 12401",
       lastContactAt: new Date("2026-03-15T12:00:00Z"),
       memberSince: 2021,
     });
@@ -111,6 +112,7 @@ describe("companyCsvRow", () => {
       "Beth",
       "https://acme.com",
       "",
+      "123 Main St\nKingston, NY 12401",
       "2026-03-15",
       "2021",
     ]);
@@ -127,6 +129,7 @@ describe("companyCsvRow", () => {
       ownerName: null,
       website: null,
       linkedin: null,
+      mailingAddress: null,
       lastContactAt: null,
       memberSince: null,
     });
@@ -137,6 +140,7 @@ describe("companyCsvRow", () => {
       "",
       "",
       "0",
+      "",
       "",
       "",
       "",

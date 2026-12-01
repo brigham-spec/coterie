@@ -39,6 +39,7 @@ export type DetailsCompany = {
   annualValue: number;
   website: string | null;
   linkedin: string | null;
+  mailingAddress: string | null;
   emailDomain: string | null;
   primaryEmail: string | null;
   source: string | null;
@@ -181,6 +182,16 @@ function ReadView({
               </div>
             ) : null,
           )}
+        </div>
+      ) : null}
+      {company.mailingAddress ? (
+        <div className="border-t border-line px-4 py-3">
+          <div className="mb-1 text-[10px] tracking-[0.06em] text-ink-3 uppercase">
+            Mailing address
+          </div>
+          <p className="text-xs whitespace-pre-wrap text-ink-2">
+            {company.mailingAddress}
+          </p>
         </div>
       ) : null}
       {company.notes ? (
@@ -508,6 +519,11 @@ function EditForm({
           name="agencyContacts"
           label="Agency contacts"
           defaultValue={company.agencyContacts ?? ""}
+        />
+        <Textarea
+          name="mailingAddress"
+          label="Mailing address"
+          defaultValue={company.mailingAddress ?? ""}
         />
         <Textarea
           name="notes"

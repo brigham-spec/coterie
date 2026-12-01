@@ -758,6 +758,7 @@ export default async function CompanyDetailPage({
                   annualValue: Number(company.annualValue),
                   website: company.website,
                   linkedin: company.linkedin,
+                  mailingAddress: company.mailingAddress,
                   emailDomain: company.emailDomain,
                   primaryEmail:
                     company.contacts.find((c) => c.isPrimary)?.email ??

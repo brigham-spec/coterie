@@ -82,6 +82,7 @@ export const COMPANY_CSV_HEADERS = [
   "Owner",
   "Website",
   "LinkedIn",
+  "Mailing address",
   "Last contact",
   "Member since",
 ];
@@ -96,6 +97,7 @@ export type CompanyCsvInput = {
   ownerName: string | null;
   website: string | null;
   linkedin: string | null;
+  mailingAddress: string | null;
   lastContactAt: Date | null;
   memberSince: number | null;
 };
@@ -113,6 +115,7 @@ export function companyCsvRow(c: CompanyCsvInput): string[] {
     c.ownerName ?? "",
     c.website ?? "",
     c.linkedin ?? "",
+    c.mailingAddress ?? "",
     isoDay(c.lastContactAt),
     c.memberSince == null ? "" : String(c.memberSince),
   ];

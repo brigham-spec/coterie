@@ -1926,6 +1926,7 @@ export async function updateCompany(formData: FormData): Promise<void> {
     temperature,
     website: optionalText(formData, "website"),
     linkedin: optionalText(formData, "linkedin"),
+    mailingAddress: optionalText(formData, "mailingAddress"),
     emailDomain: optionalText(formData, "emailDomain"),
     source: optionalText(formData, "source"),
     memberSince: optionalInt(formData, "memberSince"),

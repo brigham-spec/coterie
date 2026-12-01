@@ -148,6 +148,9 @@ model Company {
   website     String?
   /// Company LinkedIn page URL (optional), linkable from the profile.
   linkedin    String?
+  /// Postal mailing address, free-text (multi-line). Shown on the profile and
+  /// included in the companies CSV export.
+  mailingAddress String? @map("mailing_address")
   /// Drives Fireflies attendee -> company matching.
   emailDomain String? @map("email_domain")
   /// How the relationship originated (demo's `src`).

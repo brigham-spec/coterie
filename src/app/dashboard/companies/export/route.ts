@@ -51,6 +51,7 @@ export async function GET(req: Request): Promise<Response> {
         ownerName: c.owner?.name ?? null,
         website: c.website,
         linkedin: c.linkedin,
+        mailingAddress: c.mailingAddress,
         lastContactAt: c.lastContactAt,
         memberSince: c.memberSince,
       }),
