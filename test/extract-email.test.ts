@@ -2,8 +2,13 @@ import { describe, expect, test } from "vitest";
 
 import {
   buildEmailPrompt,
+  fillableFields,
+  matchParticipantToContact,
   parseEmailExtraction,
+  parseEmailParticipants,
   type EmailExtractionContext,
+  type MatchableContact,
+  type ThreadParticipant,
 } from "@/lib/extract-email";
 
 // Unit coverage for the pure extract-email helpers. Asserts the parser pulls a
@@ -127,5 +132,136 @@ describe("buildEmailPrompt", () => {
     const prompt = buildEmailPrompt(context, long);
     expect(prompt).toContain("x".repeat(6000));
     expect(prompt).not.toContain("x".repeat(6001));
+  });
+
+  test("asks for the participants list", () => {
+    const prompt = buildEmailPrompt(context, "body");
+    expect(prompt).toContain('"participants"');
+  });
+});
+
+// The thread extraction now also lists the people on the thread so the operator
+// can create a new contact or fill blanks on an existing one. Cover the pure
+// pieces: parsing/bounding the participant array, matching a person to a contact,
+// and computing the never-overwrite fill set.
+
+function participant(p: Partial<ThreadParticipant>): ThreadParticipant {
+  return { name: "", email: "", phone: "", title: "", ...p };
+}
+
+describe("parseEmailParticipants", () => {
+  test("extracts and lowercases emails, keeps phone/title", () => {
+    const raw = JSON.stringify({
+      subject: "Hi",
+      participants: [
+        { name: "Dana Reed", email: "Dana@Acme.com", phone: "555-1212", title: "VP" },
+      ],
+    });
+    expect(parseEmailParticipants(raw)).toEqual([
+      { name: "Dana Reed", email: "dana@acme.com", phone: "555-1212", title: "VP" },
+    ]);
+  });
+
+  test("drops an entry with neither name nor email", () => {
+    const raw = JSON.stringify({
+      participants: [
+        { name: "", email: "", phone: "555", title: "CEO" },
+        { name: "Jo", email: "", phone: "", title: "" },
+      ],
+    });
+    expect(parseEmailParticipants(raw)).toEqual([
+      { name: "Jo", email: "", phone: "", title: "" },
+    ]);
+  });
+
+  test("returns [] when there is no participants array", () => {
+    expect(parseEmailParticipants(JSON.stringify({ subject: "x" }))).toEqual([]);
+    expect(parseEmailParticipants("not json")).toEqual([]);
+    expect(parseEmailParticipants(JSON.stringify({ participants: "nope" }))).toEqual([]);
+  });
+
+  test("caps the list at 15 people", () => {
+    const many = Array.from({ length: 30 }, (_, i) => ({ name: `P${i}`, email: "" }));
+    expect(parseEmailParticipants(JSON.stringify({ participants: many }))).toHaveLength(15);
+  });
+
+  test("bounds each field and defends against the literal 'null'", () => {
+    const raw = JSON.stringify({
+      participants: [
+        { name: "x".repeat(200), email: "null", phone: "y".repeat(100), title: "z".repeat(200) },
+      ],
+    });
+    const [p] = parseEmailParticipants(raw);
+    expect(p.name).toHaveLength(120);
+    expect(p.email).toBe("");
+    expect(p.phone).toHaveLength(40);
+    expect(p.title).toHaveLength(120);
+  });
+});
+
+describe("matchParticipantToContact", () => {
+  const contacts: MatchableContact[] = [
+    {
+      id: "c1",
+      name: "Dana Reed",
+      email: "dana@acme.com",
+      additionalEmails: ["dana.reed@gmail.com"],
+      phone: null,
+      title: null,
+    },
+    {
+      id: "c2",
+      name: "Sam Lee",
+      email: null,
+      additionalEmails: [],
+      phone: "555",
+      title: "CFO",
+    },
+  ];
+
+  test("matches on primary email, case-insensitively", () => {
+    expect(matchParticipantToContact(participant({ email: "DANA@acme.com" }), contacts)).toBe("c1");
+  });
+
+  test("matches on an additional email", () => {
+    expect(
+      matchParticipantToContact(participant({ email: "dana.reed@gmail.com" }), contacts),
+    ).toBe("c1");
+  });
+
+  test("falls back to an exact name match when no email lines up", () => {
+    expect(matchParticipantToContact(participant({ name: "sam lee" }), contacts)).toBe("c2");
+  });
+
+  test("returns null for a stranger", () => {
+    expect(
+      matchParticipantToContact(participant({ name: "New Person", email: "new@x.com" }), contacts),
+    ).toBeNull();
+  });
+});
+
+describe("fillableFields", () => {
+  test("offers only fields the contact is missing and the person supplies", () => {
+    expect(
+      fillableFields(
+        { email: null, phone: "555", title: "" },
+        participant({ email: "d@acme.com", phone: "999", title: "VP" }),
+      ),
+    ).toEqual({ email: "d@acme.com", title: "VP" });
+  });
+
+  test("empty when the contact already has everything the person could fill", () => {
+    expect(
+      fillableFields(
+        { email: "have@x.com", phone: "555", title: "VP" },
+        participant({ email: "other@x.com", phone: "999", title: "Chair" }),
+      ),
+    ).toEqual({});
+  });
+
+  test("empty when the person supplies nothing for the blanks", () => {
+    expect(
+      fillableFields({ email: null, phone: null, title: null }, participant({})),
+    ).toEqual({});
   });
 });

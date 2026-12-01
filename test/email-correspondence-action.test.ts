@@ -132,13 +132,13 @@ const sample: EmailExtraction = {
 
 describe("extractEmailThreadAction", () => {
   test("grounds the model in this company's own name and contacts", async () => {
-    genSpy.mockResolvedValue(sample);
+    genSpy.mockResolvedValue({ message: sample, participants: [] });
 
     const state = await extractEmailThreadAction(
       { status: "idle" },
       fd({ companyId: companyAId, thread: "From: jane@acmemills.example\nHi" }),
     );
-    expect(state).toEqual({ status: "ok", extraction: sample });
+    expect(state).toEqual({ status: "ok", extraction: sample, people: [] });
 
     expect(genSpy).toHaveBeenCalledTimes(1);
     const context = genSpy.mock.calls[0][0] as EmailExtractionContext;

@@ -70,7 +70,11 @@ import {
 import {
   generateEmailExtraction,
   parseEmailExtraction,
+  matchParticipantToContact,
+  fillableFields,
   type EmailExtraction,
+  type MatchableContact,
+  type ThreadParticipant,
 } from "@/lib/extract-email";
 import {
   generateWhyJoinPitch,
@@ -1358,9 +1362,23 @@ export async function deleteCompanyDocument(formData: FormData): Promise<void> {
 // Correspondence drops one. Both writes re-verify the company inside withOrg, so a
 // forged/foreign id resolves null and RLS refuses.
 
+// One person the model found on the thread, annotated server-side with whether
+// they are already a contact (and, if so, which blank fields this thread can fill
+// without overwriting anything). Drives the "People on this thread" review step.
+export type ThreadPerson = {
+  participant: ThreadParticipant;
+  contactId: string | null;
+  contactName: string | null;
+  // True when the matched contact has a blank email/phone/title this person can
+  // fill ("fill only blanks"). False for a stranger (nothing matched) or a
+  // contact that already has every field. The client only needs the flag — the
+  // fill action re-derives the exact blanks from the live row (source of truth).
+  fillable: boolean;
+};
+
 export type ExtractEmailState =
   | { status: "idle" }
-  | { status: "ok"; extraction: EmailExtraction }
+  | { status: "ok"; extraction: EmailExtraction; people: ThreadPerson[] }
   | { status: "error"; message: string };
 
 const MAX_EMAIL_CHARS = 20000;
@@ -1378,17 +1396,42 @@ export async function extractEmailThreadAction(
 
   const { orgId } = await requireOrgContext();
 
-  const company = await withOrg(orgId, (tx) =>
-    tx.company.findUnique({
-      where: { id: companyId },
-      select: {
-        name: true,
-        contacts: { select: { name: true } },
-      },
+  // Two independent reads on separate connections (so NOT inside one withOrg tx):
+  //  - the company + the matchable fields of ALL its contacts (email keys +
+  //    phone/title, to decide what's blank), withOrg-scoped so a foreign id → null;
+  //  - the org's own staff emails — a staffer on the thread is NOT a contact to
+  //    create, so they're dropped from the people list (founder: "everyone except
+  //    your own staff"). org_memberships/users carry no RLS, so read via bare prisma.
+  const [company, staffRows] = await Promise.all([
+    withOrg(orgId, (tx) =>
+      tx.company.findUnique({
+        where: { id: companyId },
+        select: {
+          name: true,
+          contacts: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              additionalEmails: true,
+              phone: true,
+              title: true,
+            },
+          },
+        },
+      }),
+    ),
+    prisma.orgMembership.findMany({
+      where: { orgId },
+      select: { user: { select: { email: true } } },
     }),
-  );
+  ]);
   if (company == null)
     return { status: "error", message: "company not found in this organization" };
+
+  const staffEmails = new Set(
+    staffRows.map((r) => normalizeEmail(r.user.email)).filter((e) => e !== ""),
+  );
 
   try {
     await enforceAiRateLimit(orgId);
@@ -1398,7 +1441,13 @@ export async function extractEmailThreadAction(
     );
     if (extraction == null)
       return { status: "error", message: "Could not read that email thread." };
-    return { status: "ok", extraction };
+
+    const people = annotateThreadPeople(
+      extraction.participants,
+      company.contacts,
+      staffEmails,
+    );
+    return { status: "ok", extraction: extraction.message, people };
   } catch (err) {
     console.error("email extraction failed", err);
     if (err instanceof AiRateLimitError)
@@ -1409,6 +1458,134 @@ export async function extractEmailThreadAction(
       return { status: "error", message: "AI is busy right now. Try again shortly." };
     return { status: "error", message: "Could not read that email thread. Try again." };
   }
+}
+
+// PURE: turn the model's participant list into annotated review rows — drop the
+// org's own staff, de-dupe repeat appearances (same email, or same name when no
+// email), match each to an existing contact, and flag whether a match has a blank
+// this person can fill. A contact already matched once is passed over so two
+// people don't both claim it.
+function annotateThreadPeople(
+  participants: ThreadParticipant[],
+  contacts: MatchableContact[],
+  staffEmails: Set<string>,
+): ThreadPerson[] {
+  const people: ThreadPerson[] = [];
+  const seen = new Set<string>();
+  const claimed = new Set<string>();
+  for (const participant of participants) {
+    const email = normalizeEmail(participant.email);
+    if (email !== "" && staffEmails.has(email)) continue;
+    const key = email !== "" ? email : participant.name.trim().toLowerCase();
+    if (key === "" || seen.has(key)) continue;
+    seen.add(key);
+
+    const contactId = matchParticipantToContact(participant, contacts);
+    const contact =
+      contactId != null ? contacts.find((c) => c.id === contactId) : undefined;
+    // Only offer to fill a contact we haven't already handed to an earlier
+    // participant on this thread.
+    const fillable =
+      contact != null &&
+      !claimed.has(contact.id) &&
+      Object.keys(fillableFields(contact, participant)).length > 0;
+    if (contact != null) claimed.add(contact.id);
+
+    people.push({
+      participant,
+      contactId: contact?.id ?? null,
+      contactName: contact?.name ?? null,
+      fillable,
+    });
+  }
+  return people;
+}
+
+export type ThreadContactState =
+  | { status: "idle" }
+  | { status: "created" }
+  | { status: "updated" }
+  | { status: "error"; message: string };
+
+// Create a new contact for this company from a person on the thread (name +
+// whatever email/phone/title the model found). Mirrors createContact's parent
+// lookup inside withOrg so a foreign companyId is refused by RLS.
+export async function createContactFromThread(
+  _prev: ThreadContactState,
+  formData: FormData,
+): Promise<ThreadContactState> {
+  const companyId = String(formData.get("companyId") ?? "").trim();
+  const name = String(formData.get("name") ?? "").trim();
+  if (!companyId) return { status: "error", message: "missing company" };
+  if (!name) return { status: "error", message: "A name is required." };
+
+  const email = String(formData.get("email") ?? "").trim() || null;
+  const phone = String(formData.get("phone") ?? "").trim() || null;
+  const title = String(formData.get("title") ?? "").trim() || null;
+
+  const { orgId } = await requireOrgContext();
+
+  const created = await withOrg(orgId, async (tx) => {
+    const company = await tx.company.findUnique({
+      where: { id: companyId },
+      select: { id: true },
+    });
+    if (company == null) return false;
+    await tx.contact.create({
+      data: { orgId, companyId, name, email, phone, title },
+    });
+    return true;
+  });
+
+  if (!created)
+    return { status: "error", message: "company not found in this organization" };
+
+  revalidatePath(`/dashboard/companies/${companyId}`);
+  revalidatePath("/dashboard/contacts");
+  return { status: "created" };
+}
+
+// Fill ONLY the blank email/phone/title of an existing contact from a thread
+// person (founder: "fill only blanks" — never overwrite). The client sends only
+// the fields it offered, but we re-check against the live row inside withOrg so a
+// value filled since the extraction isn't clobbered, and RLS scopes the id.
+export async function fillContactFromThread(
+  _prev: ThreadContactState,
+  formData: FormData,
+): Promise<ThreadContactState> {
+  const contactId = String(formData.get("contactId") ?? "").trim();
+  const companyId = String(formData.get("companyId") ?? "").trim();
+  if (!contactId || !companyId)
+    return { status: "error", message: "missing contact" };
+
+  const participant: ThreadParticipant = {
+    name: "",
+    email: String(formData.get("email") ?? "").trim(),
+    phone: String(formData.get("phone") ?? "").trim(),
+    title: String(formData.get("title") ?? "").trim(),
+  };
+
+  const { orgId } = await requireOrgContext();
+
+  const outcome = await withOrg(orgId, async (tx) => {
+    const contact = await tx.contact.findUnique({
+      where: { id: contactId },
+      select: { email: true, phone: true, title: true },
+    });
+    if (contact == null) return "missing" as const;
+    const fill = fillableFields(contact, participant);
+    if (Object.keys(fill).length === 0) return "noop" as const;
+    await tx.contact.update({ where: { id: contactId }, data: fill });
+    return "filled" as const;
+  });
+
+  if (outcome === "missing")
+    return { status: "error", message: "contact not found in this organization" };
+
+  revalidatePath(`/dashboard/companies/${companyId}`);
+  revalidatePath("/dashboard/contacts");
+  revalidatePath(`/dashboard/contacts/${contactId}`);
+  return { status: "updated" };
 }
 
 export type SaveEmailMessageState =

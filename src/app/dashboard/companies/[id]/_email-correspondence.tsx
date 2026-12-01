@@ -7,14 +7,18 @@ import { CollapsibleCard } from "@/components/collapsible-card";
 import { SENTIMENTS, parseActionItems, sentimentTone } from "@/lib/email-intel";
 
 import {
+  createContactFromThread,
   deleteEmailCorrespondence,
   extractEmailThreadAction,
+  fillContactFromThread,
   promoteEmailActionItem,
   saveEmailMessage,
   toggleEmailActionItem,
   updateEmailMessage,
   type ExtractEmailState,
   type SaveEmailMessageState,
+  type ThreadContactState,
+  type ThreadPerson,
 } from "./actions";
 
 // Email correspondence (member-profile parity, sibling to the Meetings card).
@@ -68,12 +72,13 @@ export function EmailCorrespondence({
   );
   const [open, setOpen] = useState(false);
 
-  // The review panel is the fresh extraction, derived straight from the action
-  // state — it disappears once a save lands (mirrors the analyze-document card).
+  // The fresh extraction, derived straight from the action state. The message
+  // review form (EmailReview) disappears once a save lands (mirrors the
+  // analyze-document card); the people list stays so contacts can still be added
+  // after the thread is saved.
+  const ok = extractState.status === "ok" ? extractState : null;
   const review: Draft | null =
-    extractState.status === "ok" && saveState.status !== "saved"
-      ? extractState.extraction
-      : null;
+    ok && saveState.status !== "saved" ? ok.extraction : null;
 
   return (
     <CollapsibleCard
@@ -91,13 +96,20 @@ export function EmailCorrespondence({
     >
       {open ? (
         <div className="border-b border-line p-4">
-          {review ? (
-            <EmailReview
-              companyId={companyId}
-              draft={review}
-              saveAction={saveAction}
-              saving={saving}
-            />
+          {ok ? (
+            <>
+              {review ? (
+                <EmailReview
+                  companyId={companyId}
+                  draft={review}
+                  saveAction={saveAction}
+                  saving={saving}
+                />
+              ) : null}
+              {ok.people.length > 0 ? (
+                <ThreadPeople companyId={companyId} people={ok.people} />
+              ) : null}
+            </>
           ) : (
             <form action={extractAction} className="flex flex-col gap-3">
               <input type="hidden" name="companyId" value={companyId} />
@@ -235,6 +247,108 @@ function EmailReview({
         </Button>
       </div>
     </form>
+  );
+}
+
+// The people Claude found on the pasted thread (minus the org's own staff). Each
+// is either already a contact — with a one-click "fill the blanks" when the thread
+// carries an email/phone/title the record lacks — or a stranger we can add as a
+// new contact. The message summary above is still the single saved row; this is
+// the contacts surface the founder asked for.
+const threadInitial: ThreadContactState = { status: "idle" };
+
+function ThreadPeople({
+  companyId,
+  people,
+}: {
+  companyId: string;
+  people: ThreadPerson[];
+}) {
+  return (
+    <div className="mt-4 border-t border-line pt-3">
+      <div className="text-[10px] font-medium tracking-[0.06em] text-ink-3 uppercase">
+        People on this thread
+      </div>
+      <ul className="mt-2 flex flex-col gap-2">
+        {people.map((person, i) => (
+          <ParticipantRow key={i} companyId={companyId} person={person} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ParticipantRow({
+  companyId,
+  person,
+}: {
+  companyId: string;
+  person: ThreadPerson;
+}) {
+  const { participant, contactId, contactName, fillable } = person;
+  // A matched contact with a blank this thread can fill uses the fill action; a
+  // stranger uses the create action. Both land on the same ThreadContactState.
+  const [state, action, pending] = useActionState(
+    contactId != null ? fillContactFromThread : createContactFromThread,
+    threadInitial,
+  );
+  const done = state.status === "created" || state.status === "updated";
+
+  return (
+    <li className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 text-xs">
+      <div className="min-w-0">
+        <div className="font-medium text-ink">
+          {participant.name || participant.email || "(unknown)"}
+        </div>
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] text-ink-3">
+          {participant.email ? <span>{participant.email}</span> : null}
+          {participant.title ? <span>· {participant.title}</span> : null}
+          {participant.phone ? <span>· {participant.phone}</span> : null}
+        </div>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2">
+        {done ? (
+          <span className="text-[10px] text-ink-3">
+            {state.status === "created" ? "Added" : "Updated"}
+          </span>
+        ) : contactId != null && !fillable ? (
+          <span className="text-[10px] text-ink-3">
+            Already a contact{contactName ? `: ${contactName}` : ""}
+          </span>
+        ) : (
+          <form action={action}>
+            <input type="hidden" name="companyId" value={companyId} />
+            {contactId != null ? (
+              <input type="hidden" name="contactId" value={contactId} />
+            ) : (
+              <input type="hidden" name="name" value={participant.name} />
+            )}
+            {/* Submit everything the model found; a fill writes only the blanks
+                (the action re-derives them from the live row). */}
+            <input type="hidden" name="email" value={participant.email} />
+            <input type="hidden" name="phone" value={participant.phone} />
+            <input type="hidden" name="title" value={participant.title} />
+            <button
+              type="submit"
+              disabled={pending}
+              className="text-[10px] font-medium tracking-[0.06em] text-gold uppercase hover:underline disabled:opacity-50"
+            >
+              {contactId != null
+                ? pending
+                  ? "Adding…"
+                  : `Add details to ${contactName ?? "contact"}`
+                : pending
+                  ? "Creating…"
+                  : "Create contact"}
+            </button>
+          </form>
+        )}
+      </div>
+      {state.status === "error" ? (
+        <p className="basis-full text-[10px] text-red-ink">{state.message}</p>
+      ) : null}
+    </li>
   );
 }
 
