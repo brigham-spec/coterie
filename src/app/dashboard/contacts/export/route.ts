@@ -55,6 +55,7 @@ export async function GET(req: Request): Promise<Response> {
         linkedin: c.linkedin,
         tags: c.tags,
         isPrimary: c.isPrimary,
+        notes: c.notes,
       }),
     ),
   ]);

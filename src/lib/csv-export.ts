@@ -44,6 +44,7 @@ export const CONTACT_CSV_HEADERS = [
   "LinkedIn",
   "Tags",
   "Primary contact",
+  "Notes",
 ];
 
 export type ContactCsvInput = {
@@ -55,6 +56,7 @@ export type ContactCsvInput = {
   linkedin: string | null;
   tags: string[];
   isPrimary: boolean;
+  notes: string;
 };
 
 /// PURE: one contact → a CSV row in CONTACT_CSV_HEADERS order.
@@ -68,6 +70,7 @@ export function contactCsvRow(c: ContactCsvInput): string[] {
     c.linkedin ?? "",
     joinList(c.tags),
     c.isPrimary ? "Yes" : "No",
+    c.notes,
   ];
 }
 

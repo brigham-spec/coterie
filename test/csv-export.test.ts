@@ -55,6 +55,7 @@ describe("contactCsvRow", () => {
       linkedin: null,
       tags: ["decision_maker", "hnw"],
       isPrimary: true,
+      notes: "Met at the Kingston mixer.",
     });
     expect(row).toHaveLength(CONTACT_CSV_HEADERS.length);
     expect(row).toEqual([
@@ -66,6 +67,7 @@ describe("contactCsvRow", () => {
       "",
       "decision_maker; hnw",
       "Yes",
+      "Met at the Kingston mixer.",
     ]);
   });
 
@@ -79,9 +81,11 @@ describe("contactCsvRow", () => {
       linkedin: "https://linkedin.com/in/sam",
       tags: [],
       isPrimary: false,
+      notes: "",
     });
     expect(row[7]).toBe("No");
     expect(row[6]).toBe("");
+    expect(row[8]).toBe("");
   });
 });
 
