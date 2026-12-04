@@ -72,8 +72,9 @@ describe("buildContactBioPrompt", () => {
     expect(prompt).toContain("Title: Founder & CEO");
     expect(prompt).toContain("Company: Acme Mills");
     expect(prompt).toContain("LinkedIn: https://linkedin.com/in/janedoe");
+    expect(prompt).toContain('Search for "Jane Doe" at Acme Mills by name.');
     expect(prompt).toContain(
-      "Start from their LinkedIn profile: https://linkedin.com/in/janedoe",
+      "Use their LinkedIn URL (https://linkedin.com/in/janedoe) only to confirm",
     );
     expect(prompt).toContain('"bio"');
   });

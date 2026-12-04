@@ -71,9 +71,10 @@ export function buildContactBioPrompt(context: ContactBioContext): string {
     .filter(Boolean)
     .join("\n");
 
+  const search = `Search for "${context.name}"${context.company ? ` at ${context.company}` : ""} by name.`;
   const anchor = context.linkedin
-    ? `Start from their LinkedIn profile: ${context.linkedin}`
-    : `Search for "${context.name}"${context.company ? ` at ${context.company}` : ""} by name.`;
+    ? `${search} Use their LinkedIn URL (${context.linkedin}) only to confirm you have the right person — LinkedIn profile pages usually cannot be opened directly, so build the bio from their company's site, news, press releases, directories, and other public pages.`
+    : search;
 
   return `You are writing a short professional bio for a contact in ${context.orgName}'s network, an economic-development network.
 
