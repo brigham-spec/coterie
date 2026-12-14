@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 
 import {
+  applyIntroAsk,
   eligibleCandidateIds,
   candidateSignalScore,
   prioritizeCandidates,
@@ -8,6 +9,7 @@ import {
   pairKey,
   parseProactivePairings,
   introScopeStatuses,
+  INTRO_ASK_MAX,
   type IntroCompanyProfile,
 } from "@/lib/intro-engine";
 
@@ -64,6 +66,35 @@ describe("introScopeStatuses", () => {
   it("defaults an unknown/forged scope to the conservative members pool", () => {
     expect(introScopeStatuses("")).toEqual(introScopeStatuses("members"));
     expect(introScopeStatuses("everything")).not.toContain("prospect");
+  });
+});
+
+describe("applyIntroAsk", () => {
+  it("leaves the focus unchanged for a blank or whitespace ask", () => {
+    const p = profile({ lookingFor: "capital" });
+    expect(applyIntroAsk(p, "")).toBe(p);
+    expect(applyIntroAsk(p, "   ")).toBe(p);
+  });
+
+  it("uses the ask as the primary lookingFor when none is on file", () => {
+    const out = applyIntroAsk(profile({ lookingFor: null }), "  raising a fund  ");
+    expect(out.lookingFor).toBe("raising a fund");
+  });
+
+  it("leads with the ask and keeps the standing lookingFor as context", () => {
+    const out = applyIntroAsk(profile({ lookingFor: "office space" }), "raising a fund");
+    expect(out.lookingFor).toBe("raising a fund (also on file: office space)");
+  });
+
+  it("bounds the ask to INTRO_ASK_MAX characters", () => {
+    const out = applyIntroAsk(profile({}), "x".repeat(INTRO_ASK_MAX + 50));
+    expect(out.lookingFor).toBe("x".repeat(INTRO_ASK_MAX));
+  });
+
+  it("does not mutate the input profile", () => {
+    const p = profile({ lookingFor: "office space" });
+    applyIntroAsk(p, "raising a fund");
+    expect(p.lookingFor).toBe("office space");
   });
 });
 

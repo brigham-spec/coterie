@@ -67,7 +67,7 @@ const MODES: { key: Mode; label: string; blurb: string }[] = [
     key: "member",
     label: "For a Member",
     blurb:
-      "Pick a member or prospect and surface who in the network they should meet, and why.",
+      "Pick a member or prospect to surface who they should meet — or describe a specific ask (e.g. raising capital for their next fund) to score the network against that need.",
   },
   {
     key: "catalyst",
@@ -320,6 +320,10 @@ function MemberMode({
   const [focusId, setFocusId] = useState<string | null>(() =>
     members.some((m) => m.id === initialFocusId) ? initialFocusId : null,
   );
+  // Directed-ask mode (improvement #1): an optional free-text need the operator
+  // can score the network against ("raising capital for their next fund"). Blank
+  // runs the ordinary scan. Cleared when a different focus is picked.
+  const [ask, setAsk] = useState("");
   const [result, setResult] = useState<IntroSuggestState>({ status: "idle" });
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   const [pending, startTransition] = useTransition();
@@ -340,13 +344,14 @@ function MemberMode({
 
   const focus = members.find((m) => m.id === focusId) ?? null;
 
-  function run(id: string) {
+  function run(id: string, askText = "") {
     setFocusId(id);
     setResult({ status: "idle" });
     setDismissed(new Set());
     startTransition(async () => {
       const fd = new FormData();
       fd.set("companyId", id);
+      if (askText.trim() !== "") fd.set("ask", askText.trim());
       setResult(await suggestIntros({ status: "idle" }, fd));
     });
   }
@@ -407,7 +412,10 @@ function MemberMode({
             <button
               key={m.id}
               type="button"
-              onClick={() => run(m.id)}
+              onClick={() => {
+                setAsk("");
+                run(m.id);
+              }}
               className={cn(
                 "flex w-full items-center justify-between gap-2 border-b border-line px-3 py-1.5 text-left text-[11.5px] transition-colors last:border-b-0 hover:bg-surface-2",
                 m.id === focusId ? "bg-gold-bg/40 text-gold-ink" : "text-ink-2",
@@ -435,6 +443,29 @@ function MemberMode({
           {isProfileIncomplete(focus.strength) ? (
             <ProfileStrengthBar strength={focus.strength} />
           ) : null}
+          <div className="mb-3 flex flex-col gap-1.5">
+            <label className="text-[10px] font-medium tracking-[0.07em] text-ink-3 uppercase">
+              Ask for a specific intro (optional)
+            </label>
+            <textarea
+              value={ask}
+              onChange={(e) => setAsk(e.target.value)}
+              maxLength={500}
+              rows={2}
+              placeholder={`e.g. ${focus.name} is raising capital for their next fund — who should they meet?`}
+              className="w-full rounded-sm border border-line-2 bg-surface px-2.5 py-1.5 text-[12px] text-ink outline-none focus:border-gold-line"
+            />
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                variant="gold"
+                disabled={pending}
+                onClick={() => run(focus.id, ask)}
+              >
+                {ask.trim() === "" ? "Find connections" : "Find matches for this ask"}
+              </Button>
+            </div>
+          </div>
           {pending && result.status === "idle" ? (
             <p className="text-[11px] text-ink-3 italic">Reading the network…</p>
           ) : result.status === "error" ? (

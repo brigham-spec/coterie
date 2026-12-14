@@ -86,6 +86,7 @@ import {
   type PartnerSynthesis,
 } from "@/lib/partner-synth";
 import {
+  applyIntroAsk,
   eligibleCandidateIds,
   generateIntroSuggestions,
   type IntroSuggestion,
@@ -201,6 +202,11 @@ export async function suggestIntros(
   const companyId = String(formData.get("companyId") ?? "").trim();
   if (!companyId) return { status: "error", message: "missing company" };
 
+  // Directed-ask mode (improvement #1): an optional free-text need to score the
+  // network against instead of only the focus's static profile. Blank → the
+  // ordinary per-member scan.
+  const ask = String(formData.get("ask") ?? "").trim();
+
   const { orgId } = await requireOrgContext();
 
   const data = await withOrg(orgId, async (tx) => {
@@ -294,28 +300,32 @@ export async function suggestIntros(
   try {
     await enforceAiRateLimit(orgId);
     const suggestions = await generateIntroSuggestions(
-      toIntroProfile(data.focus),
+      applyIntroAsk(toIntroProfile(data.focus), ask),
       candidates,
       meetingContext,
     );
     const meetingIntelligenceActive = meetingContext !== "";
-    // Persist so the profile card hydrates from cache on revisit instead of
-    // re-firing this paid scan every load — a fresh withOrg pass (the AI call
-    // can't be held inside a transaction), mirroring scanNetworkIntros.
-    const generatedAt = new Date();
-    await withOrg(orgId, (tx) =>
-      tx.introSuggestionCache.upsert({
-        where: { orgId_focusCompanyId: { orgId, focusCompanyId: companyId } },
-        create: {
-          orgId,
-          focusCompanyId: companyId,
-          suggestions,
-          meetingIntelligenceActive,
-          generatedAt,
-        },
-        update: { suggestions, meetingIntelligenceActive, generatedAt },
-      }),
-    );
+    // Persist the STANDING scan so the profile card hydrates from cache on
+    // revisit instead of re-firing this paid scan every load — a fresh withOrg
+    // pass (the AI call can't be held inside a transaction), mirroring
+    // scanNetworkIntros. A directed ask is ad-hoc and must NOT overwrite that
+    // standing cache, so it is skipped when an ask is present.
+    if (ask === "") {
+      const generatedAt = new Date();
+      await withOrg(orgId, (tx) =>
+        tx.introSuggestionCache.upsert({
+          where: { orgId_focusCompanyId: { orgId, focusCompanyId: companyId } },
+          create: {
+            orgId,
+            focusCompanyId: companyId,
+            suggestions,
+            meetingIntelligenceActive,
+            generatedAt,
+          },
+          update: { suggestions, meetingIntelligenceActive, generatedAt },
+        }),
+      );
+    }
     return {
       status: "ok",
       suggestions,

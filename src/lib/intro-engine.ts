@@ -202,6 +202,30 @@ export function parseSuggestions(
   return out;
 }
 
+// Directed-ask mode (intro-feature improvement #1). An operator can anchor the
+// per-member scan on an explicit, free-text need — "Arena Capital is raising
+// capital for their next fund; who should they meet?" — rather than only the
+// static profile. The ask is bounded and folded in as the focus's PRIMARY
+// lookingFor so the model scores candidates against the live need; any standing
+// lookingFor is kept as context behind it. A blank ask leaves the focus
+// unchanged, so the same code path still serves the ordinary member scan.
+export const INTRO_ASK_MAX = 500;
+
+/// PURE: fold an operator's typed ask into the focus profile as its primary
+/// current need. Blank ask → the focus is returned unchanged.
+export function applyIntroAsk(
+  focus: IntroCompanyProfile,
+  ask: string,
+): IntroCompanyProfile {
+  const a = ask.trim().slice(0, INTRO_ASK_MAX);
+  if (a === "") return focus;
+  const existing = (focus.lookingFor ?? "").trim();
+  return {
+    ...focus,
+    lookingFor: existing ? `${a} (also on file: ${existing})` : a,
+  };
+}
+
 const MAX_CANDIDATES = 40;
 
 const SYSTEM_PROMPT = `You are an introduction strategist for an economic-development organization that connects the companies in its network. Given a FOCUS company and a pool of CANDIDATE companies, decide which candidates the focus should be introduced to, and why.
