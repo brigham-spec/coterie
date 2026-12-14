@@ -12,6 +12,7 @@ import {
   pairKey,
   type ProactivePairing,
 } from "@/lib/intro-engine";
+import { isDismissalActive } from "@/lib/intro-dismissal";
 import { introProfileInclude, toIntroProfile } from "@/lib/intro-profile";
 import {
   buildMeetingIntelContext,
@@ -61,7 +62,12 @@ export async function scanNetworkIntros(
       },
     });
     const dismissals = await tx.introDismissal.findMany({
-      select: { focusCompanyId: true, candidateCompanyId: true },
+      select: {
+        focusCompanyId: true,
+        candidateCompanyId: true,
+        reason: true,
+        updatedAt: true,
+      },
     });
 
     // Recent meetings across the network, freshest first (item 14) — grounds the
@@ -88,8 +94,12 @@ export async function scanNetworkIntros(
   const excludedPairs = new Set<string>();
   for (const i of data.intros)
     excludedPairs.add(pairKey(i.partyA.companyId, i.partyB.companyId));
+  // Reason-aware (improvement #5): a lapsed wrong_timing dismissal no longer
+  // excludes its pair, so a premature match can resurface on a later scan.
+  const now = new Date();
   for (const d of data.dismissals)
-    excludedPairs.add(pairKey(d.focusCompanyId, d.candidateCompanyId));
+    if (isDismissalActive(d.reason, d.updatedAt, now))
+      excludedPairs.add(pairKey(d.focusCompanyId, d.candidateCompanyId));
 
   const profiles = data.companies
     .filter((c) => allowedStatuses.has(c.status))

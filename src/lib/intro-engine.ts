@@ -140,6 +140,92 @@ export function prioritizeCandidates(
     .slice(0, limit);
 }
 
+// Match-aware prioritization for the per-member scan (intro-feature improvement
+// #4). prioritizeCandidates ranks ONLY by how fleshed-out a profile is, so in a
+// large network a candidate with a THIN profile but an EXACT answer to the
+// focus's expressed need could be dropped below the MAX_CANDIDATES cap before the
+// model ever saw it — hiding the strongest matches. For the per-member path we
+// have a focus to match against, so we rank by relevance to that focus FIRST
+// (then signal, then name): a direct need/offer overlap always survives the cap.
+
+// Common words that carry no matching signal — dropping them (and any token
+// under 4 chars) keeps the overlap count to meaningful domain terms.
+const RELEVANCE_STOPWORDS = new Set([
+  "looking", "offer", "offering", "offers", "need", "needs", "want", "wants",
+  "help", "with", "that", "this", "from", "into", "their", "them", "they",
+  "have", "has", "are", "our", "your", "will", "who", "what", "which", "and",
+  "the", "for", "company", "companies", "business", "services", "service",
+  "solutions", "solution", "provide", "provides", "providing",
+]);
+
+/// PURE: content tokens of a free-text field — lowercased words of 4+ chars,
+/// minus common stopwords. Short / function words only add noise to the overlap.
+function relevanceTokens(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const w of text.toLowerCase().split(/[^a-z0-9]+/)) {
+    if (w.length >= 4 && !RELEVANCE_STOPWORDS.has(w)) out.add(w);
+  }
+  return out;
+}
+
+function overlapCount(a: Set<string>, b: Set<string>): number {
+  let n = 0;
+  for (const t of a) if (b.has(t)) n++;
+  return n;
+}
+
+/// PURE: how directly a candidate answers the FOCUS's expressed needs/offers.
+/// Two-way token overlap: the focus's lookingFor against what the candidate can
+/// supply (canOffer / industry / secondaryCanOffer / networkTags), plus the
+/// focus's canOffer against what the candidate is looking for (lookingFor /
+/// secondaryLookingFor). Zero when nothing overlaps — those candidates then fall
+/// back to the plain signal ordering.
+export function focusRelevanceScore(
+  focus: IntroCompanyProfile,
+  candidate: IntroCompanyProfile,
+): number {
+  const focusNeeds = relevanceTokens(focus.lookingFor ?? "");
+  const focusOffers = relevanceTokens(focus.canOffer ?? "");
+  const candOffers = relevanceTokens(
+    [
+      candidate.canOffer ?? "",
+      candidate.industry ?? "",
+      candidate.secondaryCanOffer ?? "",
+      ...candidate.networkTags,
+    ].join(" "),
+  );
+  const candNeeds = relevanceTokens(
+    [candidate.lookingFor ?? "", candidate.secondaryLookingFor ?? ""].join(" "),
+  );
+  return (
+    overlapCount(focusNeeds, candOffers) + overlapCount(focusOffers, candNeeds)
+  );
+}
+
+/// PURE: like prioritizeCandidates, but match-aware. Ranks by relevance to the
+/// focus FIRST (desc), then the plain signal score (desc), then name — so a
+/// thin-profile exact match always reaches the model, while signal still breaks
+/// ties among equally-relevant candidates. Relevance + signal are computed once
+/// per candidate (not per comparison).
+export function prioritizeForFocus(
+  focus: IntroCompanyProfile,
+  candidates: readonly IntroCompanyProfile[],
+  limit: number,
+): IntroCompanyProfile[] {
+  return candidates
+    .map((c) => ({
+      c,
+      rel: focusRelevanceScore(focus, c),
+      sig: candidateSignalScore(c),
+    }))
+    .sort(
+      (a, b) =>
+        b.rel - a.rel || b.sig - a.sig || a.c.name.localeCompare(b.c.name),
+    )
+    .slice(0, limit)
+    .map((r) => r.c);
+}
+
 function coerceSuggestion(
   item: unknown,
   validIds: ReadonlySet<string>,
@@ -249,7 +335,7 @@ export async function generateIntroSuggestions(
   candidates: IntroCompanyProfile[],
   meetingContext = "",
 ): Promise<IntroSuggestion[]> {
-  const pool = prioritizeCandidates(candidates, MAX_CANDIDATES);
+  const pool = prioritizeForFocus(focus, candidates, MAX_CANDIDATES);
   if (pool.length === 0) return [];
 
   const client = new Anthropic();

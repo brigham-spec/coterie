@@ -4,7 +4,9 @@ import {
   applyIntroAsk,
   eligibleCandidateIds,
   candidateSignalScore,
+  focusRelevanceScore,
   prioritizeCandidates,
+  prioritizeForFocus,
   parseSuggestions,
   pairKey,
   parseProactivePairings,
@@ -135,6 +137,79 @@ describe("prioritizeCandidates", () => {
     const midA = profile({ id: "a", name: "Alpha", lookingFor: "x" });
     const out = prioritizeCandidates([weak, midB, strong, midA], 3);
     expect(out.map((c) => c.id)).toEqual(["s", "a", "b"]);
+  });
+});
+
+describe("focusRelevanceScore", () => {
+  it("counts the focus's need met by a candidate's offer", () => {
+    const focus = profile({ lookingFor: "seeking construction financing" });
+    const cand = profile({ canOffer: "construction financing for developers" });
+    // "construction" + "financing" overlap (stopwords/short words dropped).
+    expect(focusRelevanceScore(focus, cand)).toBe(2);
+  });
+
+  it("counts the reverse direction — focus offer meeting a candidate need", () => {
+    const focus = profile({ canOffer: "warehouse logistics space" });
+    const cand = profile({ lookingFor: "warehouse logistics capacity" });
+    expect(focusRelevanceScore(focus, cand)).toBe(2);
+  });
+
+  it("matches against a candidate's industry, tags, and secondary offer", () => {
+    const focus = profile({ lookingFor: "solar permitting help" });
+    const cand = profile({
+      industry: "solar",
+      networkTags: ["permitting"],
+    });
+    expect(focusRelevanceScore(focus, cand)).toBe(2);
+  });
+
+  it("is zero when nothing overlaps or both sides are blank", () => {
+    expect(
+      focusRelevanceScore(
+        profile({ lookingFor: "capital" }),
+        profile({ canOffer: "legal services" }),
+      ),
+    ).toBe(0);
+    expect(focusRelevanceScore(profile({}), profile({}))).toBe(0);
+  });
+
+  it("ignores short/stopword tokens so generic prose doesn't match", () => {
+    const focus = profile({ lookingFor: "we are looking for help with the" });
+    const cand = profile({ canOffer: "we can help with the" });
+    expect(focusRelevanceScore(focus, cand)).toBe(0);
+  });
+});
+
+describe("prioritizeForFocus", () => {
+  it("floats a thin exact-match candidate above fleshed-out non-matches", () => {
+    const focus = profile({ id: "f", name: "Focus", lookingFor: "construction financing" });
+    // Thin profile (signal 2) but a direct match to the focus's need.
+    const match = profile({ id: "m", name: "Match", canOffer: "construction financing" });
+    // Rich profile (high signal) but no overlap with the focus.
+    const rich = profile({
+      id: "r",
+      name: "Rich",
+      lookingFor: "legal advice",
+      canOffer: "legal services",
+      networkTags: ["a", "b", "c"],
+      projects: [
+        { name: "p1", stage: "concept", role: "developer" },
+        { name: "p2", stage: "concept", role: "developer" },
+      ],
+      primaryContact: { name: "Jo", title: null },
+    });
+    const out = prioritizeForFocus(focus, [rich, match], 2);
+    expect(out.map((c) => c.id)).toEqual(["m", "r"]);
+  });
+
+  it("breaks relevance ties by signal, then name, and caps to the limit", () => {
+    const focus = profile({ lookingFor: "capital" });
+    // All irrelevant → relevance 0; signal then name decides.
+    const strong = profile({ id: "s", name: "Strong", canOffer: "x" });
+    const midB = profile({ id: "b", name: "Beta" });
+    const midA = profile({ id: "a", name: "Alpha" });
+    const out = prioritizeForFocus(focus, [midB, strong, midA], 2);
+    expect(out.map((c) => c.id)).toEqual(["s", "a"]);
   });
 });
 

@@ -9,6 +9,7 @@ import {
   type KnownPair,
   type NewIntroCandidate,
 } from "./intro-discovery";
+import { isDismissalActive } from "./intro-dismissal";
 
 // Assembles the inputs the pure discoverer (@/lib/intro-discovery) needs from the
 // tenant's data and runs it. Given a withOrg-scoped transaction client, RLS keeps
@@ -76,17 +77,26 @@ export async function loadNewIntroCandidates(
     },
   });
   const dismissalRows = await tx.introDismissal.findMany({
-    select: { focusCompanyId: true, candidateCompanyId: true },
+    select: {
+      focusCompanyId: true,
+      candidateCompanyId: true,
+      reason: true,
+      updatedAt: true,
+    },
   });
+  // Reason-aware (improvement #5): a lapsed wrong_timing dismissal no longer
+  // suppresses its pair, so a premature match can resurface as a candidate.
   const existingPairs: KnownPair[] = [
     ...introRows.map((i) => ({
       aCompanyId: i.partyA.companyId,
       bCompanyId: i.partyB.companyId,
     })),
-    ...dismissalRows.map((d) => ({
-      aCompanyId: d.focusCompanyId,
-      bCompanyId: d.candidateCompanyId,
-    })),
+    ...dismissalRows
+      .filter((d) => isDismissalActive(d.reason, d.updatedAt, now))
+      .map((d) => ({
+        aCompanyId: d.focusCompanyId,
+        bCompanyId: d.candidateCompanyId,
+      })),
   ];
 
   return detectNewIntroCandidates(meetings, existingPairs);

@@ -2,6 +2,7 @@ import "server-only";
 
 import type { Prisma } from "@/generated/prisma/client";
 import type { IntroSuggestion } from "@/lib/intro-engine";
+import { isDismissalActive } from "@/lib/intro-dismissal";
 
 // Reader for the per-company intro-suggestion cache (intro_suggestion_caches,
 // written by suggestIntros). Given a withOrg-scoped transaction client, RLS keeps
@@ -45,10 +46,19 @@ export async function loadIntroSuggestionSnapshot(
         { candidateCompanyId: focusCompanyId },
       ],
     },
-    select: { focusCompanyId: true, candidateCompanyId: true },
+    select: {
+      focusCompanyId: true,
+      candidateCompanyId: true,
+      reason: true,
+      updatedAt: true,
+    },
   });
+  // Reason-aware (improvement #5): a lapsed wrong_timing dismissal no longer
+  // suppresses a cached suggestion, matching how the live scan excludes them.
+  const now = new Date();
   const dismissed = new Set<string>();
   for (const d of dismissals) {
+    if (!isDismissalActive(d.reason, d.updatedAt, now)) continue;
     if (d.focusCompanyId === focusCompanyId) dismissed.add(d.candidateCompanyId);
     if (d.candidateCompanyId === focusCompanyId) dismissed.add(d.focusCompanyId);
   }

@@ -25,7 +25,7 @@ import {
 } from "@/lib/new-connections";
 import { AiRateLimitError, enforceAiRateLimit } from "@/lib/ai-rate-limit";
 import { isIntroStage } from "@/lib/intro-stages";
-import { isIntroDismissReason } from "@/lib/intro-dismissal";
+import { isDismissalActive, isIntroDismissReason } from "@/lib/intro-dismissal";
 import { getStageDef, TERMINAL_STAGES } from "@/lib/project-stages";
 import { NETWORK_STATUSES, isCompanyStatus } from "@/lib/company-statuses";
 import { autoAssignTier, readMemberTierDefs } from "@/lib/member-tiers";
@@ -231,7 +231,12 @@ export async function suggestIntros(
       where: {
         OR: [{ focusCompanyId: companyId }, { candidateCompanyId: companyId }],
       },
-      select: { focusCompanyId: true, candidateCompanyId: true },
+      select: {
+        focusCompanyId: true,
+        candidateCompanyId: true,
+        reason: true,
+        updatedAt: true,
+      },
     });
 
     // Recent meetings the focus's people attended, freshest first (item 14) —
@@ -271,7 +276,11 @@ export async function suggestIntros(
     if (i.partyA.companyId === companyId) excluded.add(i.partyB.companyId);
     if (i.partyB.companyId === companyId) excluded.add(i.partyA.companyId);
   }
+  const now = new Date();
   for (const d of data.dismissals) {
+    // Reason-aware (improvement #5): a lapsed wrong_timing dismissal no longer
+    // suppresses its pair, so a fit we waved off as premature can resurface.
+    if (!isDismissalActive(d.reason, d.updatedAt, now)) continue;
     if (d.focusCompanyId === companyId) excluded.add(d.candidateCompanyId);
     if (d.candidateCompanyId === companyId) excluded.add(d.focusCompanyId);
   }

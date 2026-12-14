@@ -27,3 +27,30 @@ const REASON_VALUES = new Set(INTRO_DISMISS_REASONS.map((r) => r.value));
 export function isIntroDismissReason(value: string): boolean {
   return REASON_VALUES.has(value);
 }
+
+// Reason-aware dismissal expiry (intro-feature improvement #5). Dismissing a
+// pairing used to hide it forever, but "wrong timing" is a temporary call — the
+// fit is real, the moment just hadn't come. So a wrong_timing dismissal lapses
+// after a revisit window and the pair is eligible to re-surface on a later scan,
+// while every other reason (not relevant / competitor / other — deliberate "no")
+// stays permanent. The clock is IntroDismissal.updatedAt, which the dismiss
+// upsert bumps on each re-dismissal, so re-dismissing wrong_timing restarts it.
+export const DISMISS_REVISIT_DAYS = 60;
+
+const DAY_MS = 86_400_000;
+
+/// PURE: whether a dismissal still suppresses its pair as of `now`. wrong_timing
+/// expires once the revisit window has elapsed since it was (re-)dismissed; all
+/// other reasons are permanent. An unparseable/absent dismissedAt is treated as
+/// active (fail-closed — never resurface a pair on a bad timestamp).
+export function isDismissalActive(
+  reason: string,
+  dismissedAt: Date | null,
+  now: Date,
+): boolean {
+  if (reason !== "wrong_timing") return true;
+  if (!dismissedAt) return true;
+  const elapsed = now.getTime() - dismissedAt.getTime();
+  if (!Number.isFinite(elapsed)) return true;
+  return elapsed < DISMISS_REVISIT_DAYS * DAY_MS;
+}
