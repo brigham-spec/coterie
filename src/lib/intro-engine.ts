@@ -37,6 +37,11 @@ export type IntroCompanyProfile = {
   counties: string[];
   primaryContact: { name: string; title: string | null } | null;
   projects: Array<{ name: string; stage: string; role: string }>;
+  // Open action-item asks addressed to this company (improvement #1). The most
+  // concrete, current signal of what it needs right now — an ask like "Atwoods
+  // needs an Architect of Record" is the strongest match evidence there is, well
+  // above the static lookingFor. Empty when the company has no open commitments.
+  openAsks: string[];
 };
 
 export type IntroSuggestion = {
@@ -122,6 +127,10 @@ export function candidateSignalScore(p: IntroCompanyProfile): number {
   s += Math.min(p.networkTags.length, 3);
   s += Math.min(p.projects.length, 3);
   if (p.primaryContact) s += 1;
+  // An open ask is the strongest, most-concrete signal (improvement #1/#2):
+  // weighted heavily so a thin-profile company with a live commitment always
+  // reaches the model rather than being dropped below the pool cap.
+  s += Math.min(p.openAsks.length, 3) * 2;
   return s;
 }
 
@@ -184,7 +193,12 @@ export function focusRelevanceScore(
   focus: IntroCompanyProfile,
   candidate: IntroCompanyProfile,
 ): number {
-  const focusNeeds = relevanceTokens(focus.lookingFor ?? "");
+  // An open ask IS a current need, so it joins each side's "needs" tokens — a
+  // candidate that can supply what the focus just asked for (or vice-versa) is
+  // exactly the match improvement #1 exists to surface.
+  const focusNeeds = relevanceTokens(
+    [focus.lookingFor ?? "", ...focus.openAsks].join(" "),
+  );
   const focusOffers = relevanceTokens(focus.canOffer ?? "");
   const candOffers = relevanceTokens(
     [
@@ -195,7 +209,11 @@ export function focusRelevanceScore(
     ].join(" "),
   );
   const candNeeds = relevanceTokens(
-    [candidate.lookingFor ?? "", candidate.secondaryLookingFor ?? ""].join(" "),
+    [
+      candidate.lookingFor ?? "",
+      candidate.secondaryLookingFor ?? "",
+      ...candidate.openAsks,
+    ].join(" "),
   );
   return (
     overlapCount(focusNeeds, candOffers) + overlapCount(focusOffers, candNeeds)
@@ -320,11 +338,13 @@ Score each candidate you include, 5 down to 3:
 5 — the introduction removes a named barrier or fills a specific open project role.
 4 — a specific needed capability, with concrete evidence in the supplied data.
 3 — a complementary fit: each has something the other is looking for.
-Only include candidates scoring 3 or higher. Omit weak or generic matches entirely; returning fewer, stronger suggestions is better than padding.
+Only include candidates scoring 3 or higher, and omit weak or generic matches. But include EVERY candidate that genuinely clears that bar — do not withhold a real 3+ fit just to keep the list short. Quality is the bar, not quantity.
+
+A company may list OPEN ASKS — concrete, current commitments or needs lifted from its action items (for example, "Atwoods needs an Architect of Record"). Treat an open ask as the STRONGEST, most concrete signal of what a company needs right now, ABOVE its static lookingFor: a candidate that directly fills one of the focus's open asks — or whose own open ask the focus can fill — is a top-priority match; score it 5 when the fit is specific.
 
 A company may also carry SECONDARY capabilities (secondaryIndustry / secondaryCanOffer / secondaryLookingFor) drawn from its affiliations and documents. Treat these as supporting signal only — weighted BELOW the primary lookingFor / canOffer. A secondary-only overlap may add color or nudge wording, but must NEVER by itself justify a 4 or 5; the primary profile carries the match.
 
-Ground every claim in the supplied data — do not invent needs, projects, people, capabilities, or history that is not present. Reference the focus and candidate by what the data actually says (lookingFor, canOffer, networkTags, projects). If a RECENT MEETING INTELLIGENCE block is present, treat it as the freshest signal of what the focus needs right now — let it sharpen "whyNow" and surface newly-expressed needs the static profile has not caught up to.
+Ground every claim in the supplied data — do not invent needs, projects, people, capabilities, or history that is not present. Reference the focus and candidate by what the data actually says (lookingFor, canOffer, openAsks, networkTags, projects). If a RECENT MEETING INTELLIGENCE block is present, treat it as the freshest signal of what the focus needs right now — let it sharpen "whyNow" and surface newly-expressed needs the static profile has not caught up to.
 
 Return ONLY a JSON array (no prose, no markdown code fences). Each element:
 {"companyId": "<one of the candidate ids>", "companyName": "<candidate name>", "score": <5|4|3>, "connectionType": "<short label, e.g. 'Capital ↔ Project'>", "headline": "<one line>", "whatItAdvances": "<what this unlocks for the focus>", "whyNow": "<the current trigger>", "talkingPoints": ["<up to 3 short concrete openers>"]}
@@ -369,6 +389,35 @@ export async function generateIntroSuggestions(
 /// the model puts first.
 export function pairKey(a: string, b: string): string {
   return a < b ? `${a}|${b}` : `${b}|${a}`;
+}
+
+/// PURE: canonical pair keys for companies that already collaborate on a shared
+/// project (improvement #5). Two companies working the same project plainly know
+/// each other, so surfacing an "introduction" between them is noise — both scans
+/// fold these into their excluded-pair set. Links with no company (off-network
+/// manual rows) carry no pair. Groups links by project, then emits every distinct
+/// within-project company pair.
+export function collaboratingPairs(
+  links: readonly { projectId: string; companyId: string | null }[],
+): Set<string> {
+  const byProject = new Map<string, string[]>();
+  for (const l of links) {
+    if (l.companyId == null) continue;
+    const list = byProject.get(l.projectId);
+    if (list == null) byProject.set(l.projectId, [l.companyId]);
+    else list.push(l.companyId);
+  }
+  const pairs = new Set<string>();
+  for (const companies of byProject.values()) {
+    for (let i = 0; i < companies.length; i++) {
+      for (let j = i + 1; j < companies.length; j++) {
+        if (companies[i] !== companies[j]) {
+          pairs.add(pairKey(companies[i], companies[j]));
+        }
+      }
+    }
+  }
+  return pairs;
 }
 
 function coercePairing(
@@ -446,7 +495,7 @@ export function parseProactivePairings(
   return [...byPair.values()].sort((a, b) => b.score - a.score);
 }
 
-const MAX_PROACTIVE_POOL = 30;
+const MAX_PROACTIVE_POOL = 100;
 
 const PROACTIVE_SYSTEM_PROMPT = `You are an introduction strategist for an economic-development organization that connects the companies in its network. Given the whole NETWORK (a pool of companies), identify the highest-value NEW introductions to make right now — each between a pair of DIFFERENT companies in the pool.
 
@@ -454,11 +503,13 @@ Score each pairing you include, 5 down to 3:
 5 — the introduction removes a named barrier or fills a specific open project role for one side.
 4 — a specific needed capability on one side, matched by the other, with concrete evidence in the supplied data.
 3 — a complementary fit: each has something the other is looking for.
-Only include pairings scoring 3 or higher. Return fewer, stronger pairings rather than padding; do not repeat a pair.
+Only include pairings scoring 3 or higher, and do not repeat a pair. But surface EVERY pair that genuinely clears that bar — do not withhold a real 3+ pairing just to keep the list short. Quality is the bar, not quantity.
+
+A company may list OPEN ASKS — concrete, current commitments or needs lifted from its action items (for example, "Atwoods needs an Architect of Record"). Treat an open ask as the STRONGEST, most concrete signal of what a company needs right now, ABOVE its static lookingFor: a pair where one company directly fills the other's open ask is a top-priority introduction; score it 5 when the fit is specific.
 
 A company may also carry SECONDARY capabilities (secondaryIndustry / secondaryCanOffer / secondaryLookingFor) drawn from its affiliations and documents. Treat these as supporting signal only — weighted BELOW the primary lookingFor / canOffer. A secondary-only overlap may add color or nudge wording, but must NEVER by itself justify a 4 or 5; the primary profile carries the match.
 
-Ground every claim in the supplied data — do not invent needs, projects, people, capabilities, or history that is not present. Reference each company by what the data actually says (lookingFor, canOffer, networkTags, projects). If a RECENT MEETING INTELLIGENCE block is present, treat it as the freshest signal of what companies need right now — let it drive "whyNow" and surface time-sensitive pairings the static profiles have not caught up to.
+Ground every claim in the supplied data — do not invent needs, projects, people, capabilities, or history that is not present. Reference each company by what the data actually says (lookingFor, canOffer, openAsks, networkTags, projects). If a RECENT MEETING INTELLIGENCE block is present, treat it as the freshest signal of what companies need right now — let it drive "whyNow" and surface time-sensitive pairings the static profiles have not caught up to.
 
 When a pairing is TIME-SENSITIVE — a recent meeting, an expressed need, a project milestone, or a newly-joined company makes now the moment — capture it: "urgencyTrigger" names the specific recent event (quote the meeting intelligence when it is the source) and "window" states what is lost if the introduction is delayed a few weeks. Leave both empty for a pairing that is valuable but under no time pressure — do not manufacture urgency.
 
@@ -482,7 +533,7 @@ export async function generateProactivePairings(
   const client = new Anthropic();
   const response = await client.messages.create({
     model: "claude-opus-4-6",
-    max_tokens: 2048,
+    max_tokens: 4096,
     system: PROACTIVE_SYSTEM_PROMPT,
     messages: [
       {

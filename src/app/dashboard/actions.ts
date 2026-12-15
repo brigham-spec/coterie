@@ -7,13 +7,18 @@ import { withOrg } from "@/lib/tenant";
 import { AiRateLimitError, enforceAiRateLimit } from "@/lib/ai-rate-limit";
 import {
   canonicalIntroScope,
+  collaboratingPairs,
   generateProactivePairings,
   introScopeStatuses,
   pairKey,
   type ProactivePairing,
 } from "@/lib/intro-engine";
 import { isDismissalActive } from "@/lib/intro-dismissal";
-import { introProfileInclude, toIntroProfile } from "@/lib/intro-profile";
+import {
+  asksMapFromRows,
+  introProfileInclude,
+  toIntroProfile,
+} from "@/lib/intro-profile";
 import {
   buildMeetingIntelContext,
   meetingIntelCutoff,
@@ -87,7 +92,25 @@ export async function scanNetworkIntros(
       },
     });
 
-    return { companies, intros, dismissals, recentMeetings };
+    // Open action-item asks across the network (improvement #1), attributed to
+    // the company each concerns — the most concrete current signal of what a
+    // company needs now, folded into every profile below.
+    const askRows = await tx.actionItem.findMany({
+      where: { status: "open" },
+      select: {
+        text: true,
+        companyId: true,
+        ownerContact: { select: { companyId: true } },
+      },
+    });
+
+    // Project participation (improvement #5) — companies sharing a project
+    // already collaborate, so those pairs are suppressed below.
+    const projectLinks = await tx.projectLink.findMany({
+      select: { projectId: true, companyId: true },
+    });
+
+    return { companies, intros, dismissals, recentMeetings, askRows, projectLinks };
   });
 
   // Orientation-independent set of pairs to keep out of the results.
@@ -100,10 +123,14 @@ export async function scanNetworkIntros(
   for (const d of data.dismissals)
     if (isDismissalActive(d.reason, d.updatedAt, now))
       excludedPairs.add(pairKey(d.focusCompanyId, d.candidateCompanyId));
+  // Already-collaborating companies (improvement #5): a pair working the same
+  // project knows each other, so it is not a NEW introduction to surface.
+  for (const k of collaboratingPairs(data.projectLinks)) excludedPairs.add(k);
 
+  const asksMap = asksMapFromRows(data.askRows);
   const profiles = data.companies
     .filter((c) => allowedStatuses.has(c.status))
-    .map(toIntroProfile);
+    .map((c) => toIntroProfile(c, asksMap.get(c.id) ?? []));
 
   const meetingContext = buildMeetingIntelContext(
     data.recentMeetings.map((m) => ({

@@ -7,6 +7,7 @@ import {
   focusRelevanceScore,
   prioritizeCandidates,
   prioritizeForFocus,
+  collaboratingPairs,
   parseSuggestions,
   pairKey,
   parseProactivePairings,
@@ -37,6 +38,7 @@ function profile(over: Partial<IntroCompanyProfile>): IntroCompanyProfile {
     counties: [],
     primaryContact: null,
     projects: [],
+    openAsks: [],
     ...over,
   };
 }
@@ -127,6 +129,15 @@ describe("candidateSignalScore", () => {
       candidateSignalScore(profile({ lookingFor: "   ", canOffer: "" })),
     ).toBe(0);
   });
+
+  it("weights open asks heavily and caps their contribution at 3 asks", () => {
+    // One open ask = +2 (even on an otherwise empty profile).
+    expect(candidateSignalScore(profile({ openAsks: ["needs an AOR"] }))).toBe(2);
+    // Capped at min(n,3)*2 = 6.
+    expect(
+      candidateSignalScore(profile({ openAsks: ["a", "b", "c", "d", "e"] })),
+    ).toBe(6);
+  });
 });
 
 describe("prioritizeCandidates", () => {
@@ -177,6 +188,19 @@ describe("focusRelevanceScore", () => {
     const focus = profile({ lookingFor: "we are looking for help with the" });
     const cand = profile({ canOffer: "we can help with the" });
     expect(focusRelevanceScore(focus, cand)).toBe(0);
+  });
+
+  it("treats a focus open ask as a need met by a candidate's offer", () => {
+    const focus = profile({ openAsks: ["needs an architect of record"] });
+    const cand = profile({ canOffer: "architect of record services" });
+    // "architect" + "record" overlap (stopwords/short words dropped).
+    expect(focusRelevanceScore(focus, cand)).toBe(2);
+  });
+
+  it("treats a candidate open ask as a need the focus's offer can fill", () => {
+    const focus = profile({ canOffer: "construction financing" });
+    const cand = profile({ openAsks: ["needs construction financing"] });
+    expect(focusRelevanceScore(focus, cand)).toBe(2);
   });
 });
 
@@ -272,6 +296,43 @@ describe("pairKey", () => {
   it("is orientation-independent", () => {
     expect(pairKey("a", "b")).toBe(pairKey("b", "a"));
     expect(pairKey("a", "b")).toBe("a|b");
+  });
+});
+
+describe("collaboratingPairs", () => {
+  it("emits every distinct within-project company pair, orientation-independent", () => {
+    const pairs = collaboratingPairs([
+      { projectId: "p1", companyId: "a" },
+      { projectId: "p1", companyId: "b" },
+      { projectId: "p1", companyId: "c" },
+      { projectId: "p2", companyId: "a" },
+      { projectId: "p2", companyId: "d" },
+    ]);
+    expect(pairs).toEqual(
+      new Set([
+        pairKey("a", "b"),
+        pairKey("a", "c"),
+        pairKey("b", "c"),
+        pairKey("a", "d"),
+      ]),
+    );
+  });
+
+  it("ignores off-network links (null company) and a single-company project", () => {
+    const pairs = collaboratingPairs([
+      { projectId: "p1", companyId: "a" },
+      { projectId: "p1", companyId: null },
+      { projectId: "p2", companyId: "b" },
+    ]);
+    expect(pairs.size).toBe(0);
+  });
+
+  it("does not pair a company with itself across two roles on one project", () => {
+    const pairs = collaboratingPairs([
+      { projectId: "p1", companyId: "a" },
+      { projectId: "p1", companyId: "a" },
+    ]);
+    expect(pairs.size).toBe(0);
   });
 });
 

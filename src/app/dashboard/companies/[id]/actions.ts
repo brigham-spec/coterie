@@ -91,7 +91,11 @@ import {
   generateIntroSuggestions,
   type IntroSuggestion,
 } from "@/lib/intro-engine";
-import { introProfileInclude, toIntroProfile } from "@/lib/intro-profile";
+import {
+  asksMapFromRows,
+  introProfileInclude,
+  toIntroProfile,
+} from "@/lib/intro-profile";
 import {
   revalidateActionItemSurfaces,
   revalidateIntroSurfaces,
@@ -263,7 +267,38 @@ export async function suggestIntros(
         })
       : [];
 
-    return { focus, companies, intros, dismissals, recentMeetings };
+    // Open action-item asks across the org (improvement #1), attributed to the
+    // company each concerns — an open commitment is the most concrete current
+    // signal of what a company needs now, folded into every profile below.
+    const askRows = await tx.actionItem.findMany({
+      where: { status: "open" },
+      select: {
+        text: true,
+        companyId: true,
+        ownerContact: { select: { companyId: true } },
+      },
+    });
+
+    // Companies already collaborating with the focus on a shared project
+    // (improvement #5) — they plainly know each other, so they are excluded from
+    // the candidate pool rather than surfaced as a new introduction.
+    const focusProjectIds = focus.projectLinks.map((l) => l.projectId);
+    const projectCollaborators = focusProjectIds.length
+      ? await tx.projectLink.findMany({
+          where: { projectId: { in: focusProjectIds } },
+          select: { companyId: true },
+        })
+      : [];
+
+    return {
+      focus,
+      companies,
+      intros,
+      dismissals,
+      recentMeetings,
+      askRows,
+      projectCollaborators,
+    };
   });
 
   if (data == null)
@@ -284,6 +319,11 @@ export async function suggestIntros(
     if (d.focusCompanyId === companyId) excluded.add(d.candidateCompanyId);
     if (d.candidateCompanyId === companyId) excluded.add(d.focusCompanyId);
   }
+  // Already-collaborating companies (improvement #5): anyone sharing a project
+  // with the focus already knows it, so drop them from the pool (the focus's own
+  // id here is harmless — eligibleCandidateIds removes it anyway).
+  for (const l of data.projectCollaborators)
+    if (l.companyId) excluded.add(l.companyId);
 
   const eligible = new Set(
     eligibleCandidateIds(
@@ -292,9 +332,10 @@ export async function suggestIntros(
       excluded,
     ),
   );
+  const asksMap = asksMapFromRows(data.askRows);
   const candidates = data.companies
     .filter((c) => eligible.has(c.id))
-    .map(toIntroProfile);
+    .map((c) => toIntroProfile(c, asksMap.get(c.id) ?? []));
 
   // All these meetings belong to the focus, so no per-line "re:" attribution.
   const meetingContext = buildMeetingIntelContext(
@@ -309,7 +350,10 @@ export async function suggestIntros(
   try {
     await enforceAiRateLimit(orgId);
     const suggestions = await generateIntroSuggestions(
-      applyIntroAsk(toIntroProfile(data.focus), ask),
+      applyIntroAsk(
+        toIntroProfile(data.focus, asksMap.get(companyId) ?? []),
+        ask,
+      ),
       candidates,
       meetingContext,
     );

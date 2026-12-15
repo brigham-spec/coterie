@@ -556,7 +556,7 @@ export async function scanOpenRole(
   const onProject = new Set(data.project.projectLinks.map((l) => l.companyId));
   const eligible = data.companies
     .filter((c) => !onProject.has(c.id))
-    .map(toIntroProfile);
+    .map((c) => toIntroProfile(c));
 
   // Prefer companies whose signals match the discipline; fall back to the whole
   // eligible pool if the keyword filter finds none (prototype behavior).
