@@ -58,6 +58,14 @@ const nextConfig: NextConfig = {
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
+  experimental: {
+    // Server Actions cap request bodies at 1MB by default, which silently
+    // rejects document uploads (analyzeDocumentAction posts the PDF bytes) before
+    // the action runs — the browser just sees "this page couldn't load". Raise it
+    // to match the analyzer's own MAX_PDF_BYTES (20MB) so a real offering memo /
+    // pitch deck actually reaches the handler and its own size/type checks.
+    serverActions: { bodySizeLimit: "20mb" },
+  },
 };
 
 // withSentryConfig injects the build-time instrumentation Sentry needs. Source-
