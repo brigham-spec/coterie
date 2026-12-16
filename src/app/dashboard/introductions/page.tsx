@@ -9,6 +9,7 @@ import {
   introStageRank,
 } from "@/lib/intro-stages";
 import { INTRO_DIRECTIONS, giverTaker } from "@/lib/intro-direction";
+import { giverTakerScoreboard } from "@/lib/intro-scoreboard";
 import { TERMINAL_STAGES } from "@/lib/project-stages";
 import { NETWORK_STATUSES } from "@/lib/company-statuses";
 import { openRoles } from "@/lib/disciplines";
@@ -164,8 +165,12 @@ export default async function IntroductionsPage({
       const introductions = await tx.introduction.findMany({
         orderBy: { createdAt: "desc" },
         include: {
-          partyA: { select: { name: true, company: { select: { name: true } } } },
-          partyB: { select: { name: true, company: { select: { name: true } } } },
+          partyA: {
+            select: { name: true, company: { select: { id: true, name: true } } },
+          },
+          partyB: {
+            select: { name: true, company: { select: { id: true, name: true } } },
+          },
           project: { select: { name: true } },
         },
       });
@@ -211,6 +216,16 @@ export default async function IntroductionsPage({
   const convRate = conversionRate(introductions);
   const chips = stageChips(introductions);
   const ledger = filterByStage(introductions, stageFilter);
+
+  // Giver / taker scoreboard (intro plan #3): per-company tally of intros given
+  // vs taken, over the directed intros only (undirected ones don't score).
+  const scoreboard = giverTakerScoreboard(
+    introductions.map((i) => ({
+      giverParty: i.giverParty,
+      partyACompany: i.partyA.company,
+      partyBCompany: i.partyB.company,
+    })),
+  );
 
   // Member-mode pool and Project-Catalyst pool (only projects with open roles).
   // Each member carries its profile-strength so the client can nudge for missing
@@ -298,6 +313,43 @@ export default async function IntroductionsPage({
           <Metric label="In flight" value={String(inFlight)} />
           <Metric label="Value created" value={String(valueCreated)} />
         </div>
+      ) : null}
+
+      {/* Giver / taker scoreboard (intro plan #3): who gives the most intros vs
+          who takes. Only companies with at least one DIRECTED intro appear — set
+          the giver on the log/advance form to populate this. */}
+      {scoreboard.length > 0 ? (
+        <Card className="mb-4">
+          <CardHeader title="Giver / taker scoreboard" />
+          <Table
+            head={
+              <>
+                <Th>Company</Th>
+                <Th>Given</Th>
+                <Th>Taken</Th>
+              </>
+            }
+          >
+            {scoreboard.map((s) => (
+              <Tr key={s.companyId}>
+                <Td>
+                  <Link
+                    href={`/dashboard/companies/${s.companyId}`}
+                    className="font-medium text-ink hover:text-gold hover:underline"
+                  >
+                    {s.companyName}
+                  </Link>
+                </Td>
+                <Td>
+                  <span className="text-teal-ink">{s.given}</span>
+                </Td>
+                <Td>
+                  <span className="text-ink-2">{s.taken}</span>
+                </Td>
+              </Tr>
+            ))}
+          </Table>
+        </Card>
       ) : null}
 
       {/* Brand-new intro discovery — recent meetings put two member companies in
