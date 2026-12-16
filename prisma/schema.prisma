@@ -589,6 +589,10 @@ model Introduction {
   connectionType  String    @default("") @map("connection_type")
   /// One-line "why" — the intro's talking-point headline.
   headline        String    @default("")
+  /// Which party is the GIVER (providing the help/access/capability) vs the
+  /// taker (the one with the need): "a" = partyA gives, "b" = partyB gives,
+  /// null = direction not captured / mutual (INTRO_DIRECTIONS).
+  giverParty      String?   @map("giver_party")
   /// The staff user who owns this intro — scopes the dashboard to "mine".
   /// Plain FK to users.id (SetNull); users is platform-level so no composite guard.
   ownerUserId     String?   @map("owner_user_id") @db.Uuid

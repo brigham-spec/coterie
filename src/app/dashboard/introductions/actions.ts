@@ -8,6 +8,7 @@ import { revalidateIntroSurfaces } from "@/lib/revalidate";
 import { AiRateLimitError, enforceAiRateLimit } from "@/lib/ai-rate-limit";
 import { optionalDate } from "@/lib/form-fields";
 import { isIntroStage } from "@/lib/intro-stages";
+import { normalizeGiverParty } from "@/lib/intro-direction";
 import { isConnectionType } from "@/lib/intro-pipeline";
 import {
   generateIntroEmail,
@@ -36,6 +37,8 @@ export async function createIntroduction(formData: FormData): Promise<void> {
   const connectionType = String(formData.get("connectionType") ?? "").trim();
   const headline = String(formData.get("headline") ?? "").trim().slice(0, 200);
   const notes = String(formData.get("notes") ?? "").trim().slice(0, 1000);
+  // Direction (intro plan #2): which party gives. Coerced to "a"/"b"/null.
+  const giverParty = normalizeGiverParty(String(formData.get("giverParty") ?? ""));
   // Optional: when logged from a company profile, also revalidate that page.
   const companyId = String(formData.get("companyId") ?? "").trim();
 
@@ -71,6 +74,7 @@ export async function createIntroduction(formData: FormData): Promise<void> {
         connectionType,
         headline,
         notes,
+        giverParty,
         ownerUserId: userId,
       },
     });
@@ -91,6 +95,11 @@ export async function updateIntroduction(formData: FormData): Promise<void> {
   const outcome = String(formData.get("outcome") ?? "").trim();
   if (!introId || !status) throw new Error("introduction and status are required");
   if (!isIntroStage(status)) throw new Error("invalid introduction status");
+  // Direction (intro plan #2): only re-set when the form carries the control,
+  // so advancing a stage from a surface without it never clears a captured giver.
+  const giverParty = formData.has("giverParty")
+    ? normalizeGiverParty(String(formData.get("giverParty") ?? ""))
+    : undefined;
   // Optional: when advanced from a company profile, also revalidate that page.
   const companyId = String(formData.get("companyId") ?? "").trim();
 
@@ -100,7 +109,7 @@ export async function updateIntroduction(formData: FormData): Promise<void> {
 
     await tx.introduction.update({
       where: { id: introId },
-      data: { status, outcome: outcome === "" ? null : outcome },
+      data: { status, outcome: outcome === "" ? null : outcome, giverParty },
     });
   });
 

@@ -8,6 +8,7 @@ import {
   getIntroStageDef,
   introStageRank,
 } from "@/lib/intro-stages";
+import { INTRO_DIRECTIONS, giverTaker } from "@/lib/intro-direction";
 import { TERMINAL_STAGES } from "@/lib/project-stages";
 import { NETWORK_STATUSES } from "@/lib/company-statuses";
 import { openRoles } from "@/lib/disciplines";
@@ -448,6 +449,17 @@ export default async function IntroductionsPage({
                     </option>
                   ))}
                 </SelectField>
+                <SelectField
+                  name="giverParty"
+                  label="Who's the giver? (optional)"
+                  defaultValue=""
+                >
+                  {INTRO_DIRECTIONS.map((d) => (
+                    <option key={d.value || "none"} value={d.value}>
+                      {d.label}
+                    </option>
+                  ))}
+                </SelectField>
                 <SelectField name="status" label="Status" defaultValue="suggested">
                   {createStatusOptions.map((o) => (
                     <option key={o.value} value={o.value}>
@@ -587,6 +599,18 @@ export default async function IntroductionsPage({
                             {i.connectionType}
                           </div>
                         ) : null}
+                        {(() => {
+                          const dir = giverTaker(
+                            i.giverParty,
+                            i.partyA.name,
+                            i.partyB.name,
+                          );
+                          return dir ? (
+                            <div className="mt-1 text-[9.5px] tracking-[0.06em] text-teal-ink uppercase">
+                              {dir.giver} gives &#8594; {dir.taker}
+                            </div>
+                          ) : null;
+                        })()}
                         {i.headline ? (
                           <div className="mt-1 text-[11px] text-ink-2">
                             {i.headline}
@@ -627,6 +651,17 @@ export default async function IntroductionsPage({
                             {INTRO_STAGES.map((s) => (
                               <option key={s.value} value={s.value}>
                                 {s.label}
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            name="giverParty"
+                            defaultValue={i.giverParty ?? ""}
+                            className="w-full rounded-sm border border-line-2 bg-surface px-2 py-1 text-[11px] text-ink outline-none focus:border-gold-line"
+                          >
+                            {INTRO_DIRECTIONS.map((d) => (
+                              <option key={d.value || "none"} value={d.value}>
+                                {d.label}
                               </option>
                             ))}
                           </select>
