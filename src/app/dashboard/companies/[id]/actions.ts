@@ -3,10 +3,12 @@
 import { randomUUID } from "node:crypto";
 
 import Anthropic from "@anthropic-ai/sdk";
+import { del } from "@vercel/blob";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { requireAdmin, requireOrgContext } from "@/lib/auth";
+import { isVercelBlobUrl } from "@/lib/blob-url";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { withOrg } from "@/lib/tenant";
@@ -1193,12 +1195,16 @@ export async function applyWebEnrichment(
 
 // Analyze-document (gap-audit cluster E). The operator uploads a PDF — an
 // offering memo, pitch deck, or investment summary — and we read the profile
-// intelligence out of it. The company is re-loaded withOrg-scoped from the id in
-// the form (never a client payload), so a foreign id resolves null and no other
-// tenant's profile is touched. The PDF bytes are sent to Anthropic as a document
-// block in @/lib/analyze-document; the key never reaches the browser. Ephemeral:
-// the result is only proposed here — nothing is written until the operator
-// applies selected fields below.
+// intelligence out of it. The browser uploads the file DIRECTLY to Vercel Blob
+// (see /api/documents/upload) and posts only the resulting blob URL here, which
+// sidesteps the ~4.5MB serverless request-body ceiling that was rejecting real
+// decks before the action could run. We SSRF-guard the URL (must be the Vercel
+// Blob public host), fetch the bytes, and send them to Anthropic as a document
+// block in @/lib/analyze-document; the key never reaches the browser. The company
+// is re-loaded withOrg-scoped from the id in the form (never a client payload),
+// so a foreign id resolves null and no other tenant's profile is touched.
+// Ephemeral: the blob is DELETED after reading and the result is only proposed
+// here — nothing is written until the operator applies selected fields below.
 
 export type AnalyzeDocumentState =
   | { status: "idle" }
@@ -1214,13 +1220,12 @@ export async function analyzeDocumentAction(
   const companyId = String(formData.get("companyId") ?? "").trim();
   if (!companyId) return { status: "error", message: "missing company" };
 
-  const file = formData.get("document");
-  if (!(file instanceof File) || file.size === 0)
-    return { status: "error", message: "Choose a PDF to analyze." };
-  if (file.type !== "application/pdf")
-    return { status: "error", message: "Only PDF files can be analyzed." };
-  if (file.size > MAX_PDF_BYTES)
-    return { status: "error", message: "That file is too large (20MB max)." };
+  const blobUrl = String(formData.get("blobUrl") ?? "").trim();
+  if (!isVercelBlobUrl(blobUrl))
+    return { status: "error", message: "Upload failed. Try again." };
+  const fileName =
+    String(formData.get("fileName") ?? "").trim().slice(0, 200) ||
+    "document.pdf";
 
   const { orgId } = await requireOrgContext();
 
@@ -1242,13 +1247,20 @@ export async function analyzeDocumentAction(
   if (company == null)
     return { status: "error", message: "company not found in this organization" };
 
-  const base64Pdf = Buffer.from(await file.arrayBuffer()).toString("base64");
-
   try {
+    const res = await fetch(blobUrl);
+    if (!res.ok) throw new Error(`blob fetch failed: ${res.status}`);
+    const bytes = Buffer.from(await res.arrayBuffer());
+    if (bytes.byteLength === 0)
+      return { status: "error", message: "Choose a PDF to analyze." };
+    if (bytes.byteLength > MAX_PDF_BYTES)
+      return { status: "error", message: "That file is too large (20MB max)." };
+    const base64Pdf = bytes.toString("base64");
+
     await enforceAiRateLimit(orgId);
     const intel = await generateDocumentIntel(
       {
-        fileName: file.name,
+        fileName,
         orgName: company.name,
         contactName: company.contacts[0]?.name ?? "",
         industry: company.industry,
@@ -1265,7 +1277,7 @@ export async function analyzeDocumentAction(
         status: "error",
         message: "No structured data found in this document.",
       };
-    return { status: "ok", intel, fileName: file.name };
+    return { status: "ok", intel, fileName };
   } catch (err) {
     console.error("analyze document failed", err);
     if (err instanceof AiRateLimitError)
@@ -1275,6 +1287,12 @@ export async function analyzeDocumentAction(
     if (err instanceof Anthropic.RateLimitError)
       return { status: "error", message: "AI is busy right now. Try again shortly." };
     return { status: "error", message: "Could not analyze the document. Try again." };
+  } finally {
+    // The upload is single-use — drop the blob whether or not analysis
+    // succeeded so nothing lingers in storage.
+    void del(blobUrl).catch((err) => {
+      console.error("analyze document blob cleanup failed", err);
+    });
   }
 }
 
